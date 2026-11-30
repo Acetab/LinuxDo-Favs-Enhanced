@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LinuxDo 收藏夹
 // @namespace    https://linux.do/
-// @version      1.0.30
+// @version      1.0.31
 // @description  自定义收藏夹功能
 // @note         基于 eamooooon 的 LinuxDo-Favs 1.0.9，接续 1.0.23-enhanced 修改版。
 // @author       eamooooon
@@ -589,19 +589,19 @@
             box-sizing: border-box;
             min-width: 0;
             max-width: min(10rem, 35vw);
-            margin-inline-start: 4px;
-            padding: 3px 6px;
-            border: 0;
-            border-radius: 4px;
-            background: transparent;
-            color: var(--primary-medium, #666);
+            margin-inline-start: 6px;
+            padding: 2px 9px;
+            border: 1px solid color-mix(in srgb, var(--ld-theme-color, #e5573c) 45%, transparent);
+            border-radius: 999px;
+            background: var(--ld-theme-bg-light, rgba(229, 87, 60, 0.1));
+            color: var(--ld-theme-color, #e5573c);
             font-family: inherit;
             font-size: 0.75rem;
-            font-weight: 500;
+            font-weight: 600;
             line-height: 1.4;
             vertical-align: middle;
             cursor: pointer;
-            transition: background 0.15s ease, color 0.15s ease;
+            transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
         }
         button.ld-fav-post-folder-tag {
             margin-inline-start: 0;
@@ -616,12 +616,13 @@
             flex: 0 0 5px;
             height: 5px;
             border: solid currentColor;
-            border-width: 0 1px 1px 0;
+            border-width: 0 1.5px 1.5px 0;
             transform: translateY(-1px) rotate(45deg);
         }
         button:is(.ld-fav-post-folder-tag, .ld-fav-topic-badge, .ld-fav-topic-header-tag):is(:hover, [aria-expanded="true"]) {
-            background: var(--primary-very-low, #eee);
-            color: var(--primary, #333);
+            background: var(--ld-theme-color, #e5573c);
+            border-color: var(--ld-theme-color, #e5573c);
+            color: #fff;
         }
         button:is(.ld-fav-post-folder-tag, .ld-fav-topic-badge, .ld-fav-topic-header-tag):focus-visible,
         #ld-fav-add-dialog button:focus-visible {
@@ -706,20 +707,32 @@
             box-sizing: border-box;
             background: transparent;
             text-align: start;
+            transition: background 0.15s ease, color 0.15s ease, transform 0.15s ease;
         }
         #ld-fav-add-dialog button.ld-fav-folder-item {
             border: 0;
         }
         #ld-fav-add-dialog button.ld-fav-folder-item.selected {
-            background: var(--ld-theme-bg-light, #eee);
+            background: var(--ld-theme-bg-dark, rgba(229, 87, 60, 0.2));
+            color: var(--ld-theme-color, #e5573c);
+            font-weight: 600;
         }
         #ld-fav-new-folder-btn {
             border: 0;
             border-top: 1px solid var(--primary-low, #eee);
         }
-        #ld-fav-add-dialog button.ld-fav-folder-item:hover,
+        #ld-fav-add-dialog button.ld-fav-folder-item:hover {
+            background: var(--ld-theme-bg-light, rgba(229, 87, 60, 0.12));
+            color: var(--ld-theme-color, #e5573c);
+            transform: translateX(2px);
+        }
+        #ld-fav-add-dialog button.ld-fav-folder-item.selected:hover {
+            background: var(--ld-theme-bg-dark, rgba(229, 87, 60, 0.24));
+            color: var(--ld-theme-color, #e5573c);
+        }
         #ld-fav-new-folder-btn:hover {
-            background: var(--primary-very-low, #eee);
+            background: var(--ld-theme-bg-light, rgba(229, 87, 60, 0.1));
+            color: var(--ld-theme-color, #e5573c);
         }
         .ld-fav-new-folder {
             padding: 8px 12px;
