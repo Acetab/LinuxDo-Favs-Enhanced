@@ -8,6 +8,13 @@
 2. 首次安装时，打开 [linux-do-favorites.user.js](./linux-do-favorites.user.js)，点击 GitHub 文件页的 **Raw**，在脚本管理器中确认安装。
 3. 如果已经在用「LinuxDo 收藏夹」，可以把新版完整代码粘贴到现有脚本条目中并保存。此版本沿用脚本名称、命名空间和存储键，可继续读取已有收藏。保存后刷新 Linux.do。
 
+## 1.0.27
+
+- 清理废弃的旧版弹窗 `#ld-fav-modal` 与 `#ld-fav-manage-dialog` 遗留代码和样式；将内嵌 `@icon` 从 896×896 压缩为 64×64（体积减少约 38 KB）；补充 `@homepageURL`、`@updateURL` 与 `@downloadURL`，支持脚本管理器自动检测更新。
+- 缩小 `MutationObserver` 监听范围至 `#main`，拦截 `history.pushState` / `replaceState` 路由切换，并引入收藏数据内存快照缓存减少重复 `JSON.parse`；在「跟随网站」模式下实时监听亮/暗配色变化。
+- Gist 下载与 JSON 导入新增合并模式（默认开启，按 ID 去重并保留较新记录），为 Gist 同步增加防连点锁与「上次同步时间」展示；摘要补全改为 2 并发 + 250ms 间隔队列以降低 429 限流风险。
+- 面板支持按 `Esc` 关闭以及切换「最新优先 / 最早优先」排序；新增本地一键发布脚本 [publish.ps1](./publish.ps1)（支持语法检查、自动提交并推送）。
+
 ## 1.0.26
 
 - 缓存收藏数据规范化结果，优化侧边栏文件夹计数、话题头徽章查询和帖子 DOM 扫描，减少 Discourse 动态刷新时的重复开销。
