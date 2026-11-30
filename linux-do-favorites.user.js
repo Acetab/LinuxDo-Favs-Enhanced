@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LinuxDo 收藏夹
 // @namespace    https://linux.do/
-// @version      1.0.28
+// @version      1.0.29
 // @description  自定义收藏夹功能
 // @note         基于 eamooooon 的 LinuxDo-Favs 1.0.9，接续 1.0.23-enhanced 修改版。
 // @author       eamooooon
@@ -2357,7 +2357,7 @@
                 };
                 saveFavorites(favorites);
                 if (_triggerBtn?.classList.contains('ld-fav-bookmark-btn')) {
-                    updateBookmarkBtnState(_triggerBtn, cleanInfo.topicId || cleanInfo.id.split('_')[0]);
+                    updateBookmarkBtnState(_triggerBtn, cleanInfo, favorites);
                 }
                 pendingFavorite = null;
                 hideAddDialog();
@@ -2383,6 +2383,7 @@
         dialog.classList.add('show');
         updateAddDialogPosition();
         scheduleAddDialogPosition();
+        ensureSelectedFolderVisible(dialog);
     }
 
     function hideAddDialog(skipAutoSave) {
@@ -2419,7 +2420,7 @@
             insertPostFavButtons();
             insertBookmarkFavButtons();
             insertTopicListFavBadges();
-            if (triggerBtn?.classList.contains('ld-fav-bookmark-btn')) updateBookmarkBtnState(triggerBtn, tid);
+            if (triggerBtn?.classList.contains('ld-fav-bookmark-btn')) updateBookmarkBtnState(triggerBtn, cleanFav, favorites);
         }
 
         const trigger = pendingFavorite?._triggerBtn;
@@ -2605,7 +2606,7 @@
                 favorites[cleanFav.id] = { ...favorite, folder: name, updatedAt: Date.now() };
                 saveFavorites(favorites);
             }
-            if (triggerBtn?.classList.contains('ld-fav-bookmark-btn')) updateBookmarkBtnState(triggerBtn, tid);
+            if (triggerBtn?.classList.contains('ld-fav-bookmark-btn')) updateBookmarkBtnState(triggerBtn, cleanFav, favorites);
             hideAddDialog(true);
             insertPostFavButtons();
             insertBookmarkFavButtons();
@@ -3560,20 +3561,21 @@
     }
 
     async function findGistByDescription(token) {
-        try {
-            const response = await fetch('https://api.github.com/gists?per_page=100', {
-                headers: { 'Authorization': `token ${token}` }
-            });
+        const response = await fetch('https://api.github.com/gists?per_page=100', {
+            headers: { 'Authorization': `token ${token}` }
+        });
 
-            if (response.ok) {
-                const gists = await response.json();
-                const found = gists.find(g => g.description === GIST_DESCRIPTION);
-                return found ? found.id : null;
-            }
-        } catch (e) {
-            console.error('查找 Gist 失败:', e);
+        if (!response.ok) {
+            const error = await response.json().catch(() => ({}));
+            throw new Error(`查找同步 Gist 失败: ${error.message || `HTTP ${response.status}`}`);
         }
-        return null;
+
+        const gists = await response.json();
+        if (!Array.isArray(gists)) {
+            throw new Error('查找同步 Gist 失败: 返回数据格式无效');
+        }
+        const found = gists.find(g => g.description === GIST_DESCRIPTION);
+        return found ? found.id : null;
     }
 
     async function getOrCreateGistId(token) {
@@ -3653,7 +3655,7 @@
                 return false;
             }
         } catch (e) {
-            if (!silent) showSyncStatus(`网络错误: ${e.message}`, 'error');
+            if (!silent) showSyncStatus(`上传失败: ${e.message}`, 'error');
             return false;
         } finally {
             setGistSyncBusy(false);
@@ -3716,7 +3718,7 @@
                 showSyncStatus('下载失败: Gist 不存在或无权访问', 'error');
             }
         } catch (e) {
-            showSyncStatus(`网络错误: ${e.message}`, 'error');
+            showSyncStatus(`下载失败: ${e.message}`, 'error');
         } finally {
             setGistSyncBusy(false);
         }
@@ -3820,6 +3822,7 @@
     const replyPreviewHydrationAttempted = new Set();
     const replyPreviewHydrationQueue = [];
     let replyPreviewHydrationActiveWorkers = 0;
+    let replyPreviewHydrationNextSlotAt = 0;
     let suppressReplyPreviewHydration = false;
 
     function updateHydratedPanelItems(ids, favorites) {
@@ -3946,6 +3949,16 @@
         }
     }
 
+    async function waitForHydrationSlot() {
+        const now = Date.now();
+        const scheduledAt = Math.max(now, replyPreviewHydrationNextSlotAt);
+        replyPreviewHydrationNextSlotAt = scheduledAt + CONTENT_STATUS_CHECK_DELAY_MS;
+        const waitMs = scheduledAt - now;
+        if (waitMs > 0) {
+            await new Promise(resolve => setTimeout(resolve, waitMs));
+        }
+    }
+
     function drainReplyPreviewHydrationQueue() {
         while (replyPreviewHydrationActiveWorkers < CONTENT_STATUS_CHECK_CONCURRENCY && replyPreviewHydrationQueue.length > 0) {
             replyPreviewHydrationActiveWorkers++;
@@ -3954,11 +3967,9 @@
                     while (replyPreviewHydrationQueue.length > 0) {
                         const item = replyPreviewHydrationQueue.shift();
                         if (!item) continue;
+                        await waitForHydrationSlot();
                         const result = await fetchFavoriteReplyPreviewUpdate(item);
                         if (result) applyHydratedFavoriteUpdate(result);
-                        if (replyPreviewHydrationQueue.length > 0) {
-                            await new Promise(resolve => setTimeout(resolve, CONTENT_STATUS_CHECK_DELAY_MS));
-                        }
                     }
                 } finally {
                     replyPreviewHydrationActiveWorkers--;
@@ -4603,10 +4614,46 @@
         insertTopicHeaderFavBadge(favorites);
     }
 
-    function updateBookmarkBtnState(btn, topicId, topicMap = getTopicListFavoritesMap()) {
-        const hasFav = topicMap.has(String(topicId));
+    function findBookmarkRowFavorite(favorites, topicInfo) {
+        if (!favorites || !topicInfo) return null;
+        const topicId = String(topicInfo.topicId || '');
+        if (!topicId) return null;
+
+        const postId = topicInfo.postId ? String(topicInfo.postId) : '';
+        const postNumber = topicInfo.postNumber ? String(topicInfo.postNumber) : '';
+        const isReply = Boolean(postNumber) && postNumber !== '1';
+
+        if (postId) {
+            const byComposite = favorites[`${topicId}_${postId}`];
+            if (byComposite) return byComposite;
+            const byPostId = Object.values(favorites).find(f =>
+                getStoredFavoriteTopicId(f) === topicId && String(f.postId || '') === postId
+            );
+            if (byPostId) return byPostId;
+        }
+
+        if (isReply) {
+            return Object.values(favorites).find(f =>
+                getStoredFavoriteTopicId(f) === topicId && String(f.postNumber || '') === postNumber
+            ) || null;
+        }
+
+        // 话题级或 1 楼书签仅匹配整帖/1 楼收藏，不误匹配其它楼层
+        return favorites[`${topicId}_${topicId}`] ||
+            favorites[topicId] ||
+            Object.values(favorites).find(f =>
+                getStoredFavoriteTopicId(f) === topicId &&
+                (!f.isPost || !f.postNumber || String(f.postNumber) === '1')
+            ) || null;
+    }
+
+    function updateBookmarkBtnState(btn, topicInfo, favorites = getFavoritesSnapshot()) {
+        const hasFav = Boolean(findBookmarkRowFavorite(favorites, topicInfo));
         const icon = hasFav ? '★' : '☆';
-        const title = hasFav ? '取消收藏' : '收藏此话题';
+        const isReply = Boolean(topicInfo?.postNumber) && String(topicInfo.postNumber) !== '1';
+        const title = hasFav
+            ? '取消收藏'
+            : (isReply ? `收藏 #${topicInfo.postNumber} 楼` : '收藏此话题');
         btn.classList.toggle('favorited', hasFav);
         if (btn.textContent !== icon) btn.textContent = icon;
         if (btn.title !== title) btn.title = title;
@@ -4792,17 +4839,52 @@
         const topicId = titleLink.getAttribute('data-topic-id');
         if (!topicId) return null;
 
+        const href = titleLink.getAttribute('href') || '';
+        const topicPath = normalizeBookmarkTopicUrl(href, topicId);
+
+        let pathname = href.split(/[?#]/)[0];
+        try {
+            pathname = new URL(href, window.location.origin).pathname;
+        } catch (e) {
+            // Keep original relative pathname if URL parsing fails.
+        }
+        const routeParts = getStoredTopicRouteParts(pathname, String(topicId));
+        const rawPostId = row.getAttribute('data-post-id') ||
+            titleLink.getAttribute('data-post-id') ||
+            row.querySelector('[data-post-id]')?.getAttribute('data-post-id') || '';
+        const postId = /^\d+$/.test(rawPostId) ? rawPostId : '';
+        const rawPostNumber = row.getAttribute('data-post-number') ||
+            titleLink.getAttribute('data-post-number') ||
+            routeParts?.trailingSegments?.[routeParts.trailingSegments.length - 1] || '';
+        const postNumber = /^\d+$/.test(rawPostNumber) ? rawPostNumber : '';
+
         const categoryEl = row.querySelector('.badge-category__name');
         const category = categoryEl ? categoryEl.textContent.trim() : '';
         const tagsEls = row.querySelectorAll('.discourse-tag');
         const tags = [...new Set(Array.from(tagsEls).map(t => t.textContent.trim()))];
-        const uniqueId = `${topicId}_${topicId}`;
+        const baseTitle = titleLink.textContent.trim();
+
+        if (postNumber && postNumber !== '1') {
+            return {
+                id: postId ? `${topicId}_${postId}` : `${topicId}_p${postNumber}`,
+                topicId: topicId,
+                postId: postId || undefined,
+                postNumber: postNumber,
+                title: `${baseTitle} - #${postNumber}`,
+                url: `${topicPath}/${postNumber}`,
+                category: category,
+                tags: tags,
+                addedAt: Date.now(),
+                isPost: true
+            };
+        }
 
         return {
-            id: uniqueId,
+            id: `${topicId}_${topicId}`,
             topicId: topicId,
-            title: titleLink.textContent.trim(),
-            url: normalizeBookmarkTopicUrl(titleLink.getAttribute('href'), topicId),
+            postId: postId || undefined,
+            title: baseTitle,
+            url: topicPath,
             category: category,
             tags: tags,
             addedAt: Date.now()
@@ -5025,25 +5107,21 @@
         const rows = getBookmarkRows();
         if (!rows.length) return;
 
-        const topicMap = getTopicListFavoritesMap();
+        const favorites = getFavoritesSnapshot();
         rows.forEach(row => {
             const topicInfo = getBookmarkTopicInfo(row);
             if (!topicInfo) return;
 
-            const topicId = topicInfo.topicId;
-
             let btn = row.querySelector('.ld-fav-bookmark-btn');
             if (btn) {
-                updateBookmarkBtnState(btn, topicId, topicMap);
+                updateBookmarkBtnState(btn, topicInfo, favorites);
                 return;
             }
 
             btn = document.createElement('button');
             btn.className = 'ld-fav-bookmark-btn';
             btn.type = 'button';
-            updateBookmarkBtnState(btn, topicId, topicMap);
-
-            const uniqueId = `${topicId}_${topicId}`;
+            updateBookmarkBtnState(btn, topicInfo, favorites);
 
             btn.addEventListener('click', (e) => {
                 e.preventDefault();
@@ -5051,24 +5129,27 @@
                 if (bmHoverTimer) { clearTimeout(bmHoverTimer); bmHoverTimer = null; }
                 clearAddDialogCloseTimer();
 
+                const latestInfo = getBookmarkTopicInfo(row) || topicInfo;
                 const favs = getFavorites();
-                const existingFav = favs[uniqueId] || Object.values(favs).find(f => f.topicId == topicId);
+                const existingFav = findBookmarkRowFavorite(favs, latestInfo);
                 if (existingFav) {
                     delete favs[existingFav.id];
                     saveFavorites(favs);
-                    updateBookmarkBtnState(btn, topicId);
+                    updateBookmarkBtnState(btn, latestInfo, favs);
                     hideAddDialog(true);
                     insertPostFavButtons();
+                    insertTopicListFavBadges();
                 } else {
-                    showAddDialog({ ...topicInfo, _triggerBtn: btn }, btn);
+                    showAddDialog({ ...latestInfo, _triggerBtn: btn }, btn);
                 }
             });
 
             let bmHoverTimer = null;
             btn.addEventListener('mouseenter', () => {
                 clearAddDialogCloseTimer();
-                const favs = getFavorites();
-                const existingFav = favs[uniqueId] || Object.values(favs).find(f => f.topicId == topicId);
+                const latestInfo = getBookmarkTopicInfo(row) || topicInfo;
+                const favs = getFavoritesSnapshot();
+                const existingFav = findBookmarkRowFavorite(favs, latestInfo);
                 if (!existingFav) return;
                 bmHoverTimer = setTimeout(() => {
                     bmHoverTimer = null;

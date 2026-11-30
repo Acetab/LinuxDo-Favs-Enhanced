@@ -57,18 +57,31 @@ if ($LASTEXITCODE -ne 0) {
     $hasRemoteRef = $false
 }
 
-$aheadCount = 1
-if ($hasRemoteRef) {
-    $aheadCount = [int]((git rev-list --count "$remoteRef..HEAD").Trim())
+if (-not $hasRemoteRef) {
+    Write-Host "3/3 远端尚无 '$remoteRef'，推送并建立上游跟踪..." -ForegroundColor Cyan
+    git push -u origin $Branch
+    if ($LASTEXITCODE -ne 0) {
+        throw "git push 失败。"
+    }
+    Write-Host "发布完成!" -ForegroundColor Green
+    exit 0
 }
 
-if ($aheadCount -gt 0) {
+$counts = ((git rev-list --left-right --count "$remoteRef...HEAD").Trim()) -split '\s+'
+$behindCount = [int]$counts[0]
+$aheadCount = [int]$counts[1]
+
+if ($aheadCount -gt 0 -and $behindCount -gt 0) {
+    throw "本地分支 '$Branch' 领先 $aheadCount 个提交且落后 $behindCount 个提交，请先执行 git pull --rebase 同步后再发布。"
+} elseif ($aheadCount -gt 0) {
     Write-Host "3/3 推送 $aheadCount 个提交到 origin/$Branch..." -ForegroundColor Cyan
     git push origin $Branch
     if ($LASTEXITCODE -ne 0) {
         throw "git push 失败。"
     }
     Write-Host "发布完成!" -ForegroundColor Green
+} elseif ($behindCount -gt 0) {
+    Write-Host "3/3 本地分支 '$Branch' 落后 origin/$Branch $behindCount 个提交，请先执行 git pull 同步，未执行推送。" -ForegroundColor Yellow
 } else {
     Write-Host "3/3 本地分支 '$Branch' 与 origin/$Branch 已同步，无需推送。" -ForegroundColor Yellow
 }
