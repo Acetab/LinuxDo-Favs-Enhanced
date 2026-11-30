@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LinuxDo 收藏夹
 // @namespace    https://linux.do/
-// @version      1.0.25
+// @version      1.0.26
 // @description  自定义收藏夹功能
 // @note         基于 eamooooon 的 LinuxDo-Favs 1.0.9，接续 1.0.23-enhanced 修改版。
 // @author       eamooooon
@@ -40,7 +40,6 @@
     const DISPLAY_MODES = ['system', 'light', 'dark'];
     const CONTENT_PREVIEW_MODES = ['none', 'all', 'replies'];
     const FAVORITE_HOVER_DELAY = 800;
-    const FAVORITE_LEAVE_DELAY = 150;
 
     const defaultFolders = ['默认收藏'];
 
@@ -193,7 +192,17 @@
 
     function getFolders() {
         const saved = GM_getValue(FOLDERS_KEY, null);
-        let folders = saved ? JSON.parse(saved) : [...defaultFolders];
+        let folders = [...defaultFolders];
+        if (saved) {
+            try {
+                const parsed = JSON.parse(saved);
+                if (Array.isArray(parsed)) {
+                    folders = parsed.filter(f => typeof f === 'string' && f.trim());
+                }
+            } catch (e) {
+                console.error('LinuxDo 收藏夹: 解析文件夹列表失败，已回退默认配置', e);
+            }
+        }
         if (!folders.includes('默认收藏')) {
             folders.unshift('默认收藏');
         }
@@ -204,11 +213,29 @@
         GM_setValue(FOLDERS_KEY, JSON.stringify(folders));
     }
 
+    let normalizedFavoritesRaw = null;
+
     function getFavorites() {
         const saved = GM_getValue(STORAGE_KEY, null);
-        const favs = saved ? JSON.parse(saved) : {};
+        if (!saved) {
+            normalizedFavoritesRaw = null;
+            return {};
+        }
+
+        let favs;
+        try {
+            const parsed = JSON.parse(saved);
+            favs = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+        } catch (e) {
+            console.error('LinuxDo 收藏夹: 解析收藏数据失败', e);
+            return {};
+        }
+
+        if (saved === normalizedFavoritesRaw) return favs;
+
         let dirty = false;
-        for (const [key, fav] of Object.entries(favs)) {
+        for (const [, fav] of Object.entries(favs)) {
+            if (!fav || typeof fav !== 'object') continue;
             if (fav.url && fav.url.includes('/null')) {
                 fav.url = fav.url.replace('/null', '');
                 dirty = true;
@@ -227,12 +254,19 @@
                 dirty = true;
             }
         }
-        if (dirty) GM_setValue(STORAGE_KEY, JSON.stringify(favs));
+        if (dirty) {
+            const serialized = JSON.stringify(favs);
+            GM_setValue(STORAGE_KEY, serialized);
+            normalizedFavoritesRaw = serialized;
+        } else {
+            normalizedFavoritesRaw = saved;
+        }
         return favs;
     }
 
     function saveFavorites(favorites) {
         GM_setValue(STORAGE_KEY, JSON.stringify(favorites));
+        normalizedFavoritesRaw = null;
     }
 
     function deleteFolderAndFavorites(folder) {
@@ -370,7 +404,7 @@
         const postNumber = getPostNumber(postElement);
         if (postNumber) return String(postNumber) === '1';
 
-        return postElement === document.querySelector('.topic-post, article[data-post-id]');
+        return postElement === document.querySelector('article[data-post-id], .topic-post[data-post-id]');
     }
 
     function getFavoriteForPost(favorites, topicId, postId, postElement) {
@@ -2316,7 +2350,6 @@
     let panelPageSize = getPanelPageSize();
     let pendingFavorite = null;
     let isHoverDialog = false;
-    let newFolderBtnHandler = null;
     let suppressPanelItemEnterAnimation = false;
     let addDialogCloseTimer = null;
     let panelBulkMoveMenuOpen = false;
@@ -2443,19 +2476,6 @@
         if (!addDialogCloseTimer) return;
         clearTimeout(addDialogCloseTimer);
         addDialogCloseTimer = null;
-    }
-
-    function scheduleAddDialogClose() {
-        clearAddDialogCloseTimer();
-        addDialogCloseTimer = setTimeout(() => {
-            addDialogCloseTimer = null;
-            const dialog = document.getElementById('ld-fav-add-dialog');
-            const newFolderDialog = document.getElementById('ld-fav-new-folder-dialog');
-            const triggerBtn = pendingFavorite?._triggerBtn;
-            if (newFolderDialog.classList.contains('show')) return;
-            if (dialog.matches(':hover') || (triggerBtn && triggerBtn.matches(':hover'))) return;
-            hideAddDialog(isHoverDialog);
-        }, FAVORITE_LEAVE_DELAY);
     }
 
     function showAddDialog(topicInfo, referenceElement) {
@@ -2763,6 +2783,8 @@
         const cancelBtn = document.getElementById('ld-fav-confirm-cancel');
         const okBtn = document.getElementById('ld-fav-confirm-ok');
 
+        dialog._cleanup?.();
+
         titleEl.textContent = title;
         if (referenceElement) {
             const rect = referenceElement.getBoundingClientRect();
@@ -2793,10 +2815,15 @@
             });
         }
 
-        const hideDialog = () => {
-            dialog.classList.remove('show');
+        const cleanup = () => {
             cancelBtn.removeEventListener('click', hideDialog);
             okBtn.removeEventListener('click', handleConfirm);
+            if (dialog._cleanup === cleanup) dialog._cleanup = null;
+        };
+
+        const hideDialog = () => {
+            dialog.classList.remove('show');
+            cleanup();
         };
 
         const handleConfirm = () => {
@@ -2804,6 +2831,7 @@
             onConfirm();
         };
 
+        dialog._cleanup = cleanup;
         cancelBtn.addEventListener('click', hideDialog);
         okBtn.addEventListener('click', handleConfirm);
     }
@@ -2815,6 +2843,8 @@
         const cancelBtn = document.getElementById('ld-fav-input-cancel');
         const okBtn = document.getElementById('ld-fav-input-ok');
 
+        dialog._cleanup?.();
+
         titleEl.textContent = title;
         input.value = defaultValue || '';
         input.classList.remove('error');
@@ -2824,14 +2854,19 @@
         input.focus();
         input.select();
 
+        const cleanup = () => {
+            cancelBtn.removeEventListener('click', hideDialog);
+            okBtn.removeEventListener('click', handleConfirm);
+            input.removeEventListener('keydown', handleKeydown);
+            if (dialog._cleanup === cleanup) dialog._cleanup = null;
+        };
+
         const hideDialog = () => {
             dialog.classList.remove('show');
             input.classList.remove('error');
             const err = document.getElementById('ld-fav-input-error');
             if (err) err.style.display = 'none';
-            cancelBtn.removeEventListener('click', hideDialog);
-            okBtn.removeEventListener('click', handleConfirm);
-            input.removeEventListener('keydown', handleKeydown);
+            cleanup();
         };
 
         const handleConfirm = () => {
@@ -2847,6 +2882,7 @@
             if (e.key === 'Escape') hideDialog();
         };
 
+        dialog._cleanup = cleanup;
         cancelBtn.addEventListener('click', hideDialog);
         okBtn.addEventListener('click', handleConfirm);
         input.addEventListener('keydown', handleKeydown);
@@ -2960,9 +2996,9 @@
         return a.localeCompare(b, 'zh');
     }
 
-    function getPanelCategoryGroups(folder) {
+    function getPanelCategoryGroups(folder, cachedFavorites) {
         const counts = new Map();
-        Object.values(getFavorites()).forEach(item => {
+        Object.values(cachedFavorites || getFavorites()).forEach(item => {
             if (item.folder !== folder) return;
             const name = getItemCategoryName(item);
             counts.set(name, (counts.get(name) || 0) + 1);
@@ -3009,11 +3045,11 @@
     }
 
     // 分类筛选只对默认收藏夹有效；分类不存在时自动回退到整个收藏夹
-    function normalizePanelCategory(folder) {
+    function normalizePanelCategory(folder, cachedFavorites) {
         if (!currentPanelCategory) return;
         const folderName = folder || currentPanelFolder || '全部';
         if (folderName !== defaultFolders[0] ||
-            !getPanelCategoryGroups(folderName).some(group => group.name === currentPanelCategory)) {
+            !getPanelCategoryGroups(folderName, cachedFavorites).some(group => group.name === currentPanelCategory)) {
             currentPanelCategory = null;
         }
     }
@@ -3022,10 +3058,15 @@
         const sidebar = document.getElementById('ld-fav-panel-sidebar');
         const folders = getFolders();
         const favorites = getFavorites();
+        const favoriteValues = Object.values(favorites);
+        const folderCounts = new Map();
+        favoriteValues.forEach(f => {
+            folderCounts.set(f.folder, (folderCounts.get(f.folder) || 0) + 1);
+        });
 
-        const allCount = Object.keys(favorites).length;
+        const allCount = favoriteValues.length;
         const selected = activeFolder || currentPanelFolder || '全部';
-        normalizePanelCategory(selected);
+        normalizePanelCategory(selected, favorites);
 
         let html = `
             <div class="ld-fav-panel-folder ${selected === '全部' ? 'active' : ''}" data-folder="全部" draggable="false">
@@ -3035,7 +3076,7 @@
         `;
 
         folders.forEach((folder) => {
-            const count = Object.values(favorites).filter(f => f.folder === folder).length;
+            const count = folderCounts.get(folder) || 0;
             const isDefault = defaultFolders.includes(folder);
             const isFolderActive = folder === selected && !currentPanelCategory;
             html += `
@@ -3043,17 +3084,17 @@
                     <span class="ld-fav-panel-folder-drag-handle">⠿</span>
                     <span class="ld-fav-panel-folder-name">${escapeHtml(folder)}</span>
                     <span class="ld-fav-panel-folder-count">${count}</span>
-                    <div class="ld-fav-panel-folder-actions">
+                    ${!isDefault ? `<div class="ld-fav-panel-folder-actions">
                         <button class="ld-fav-panel-folder-btn rename" data-folder="${escapeHtml(folder)}" title="重命名">&#9998;</button>
-                        ${!isDefault ? `<button class="ld-fav-panel-folder-btn delete" data-folder="${escapeHtml(folder)}" title="删除">&times;</button>` : ''}
-                    </div>
+                        <button class="ld-fav-panel-folder-btn delete" data-folder="${escapeHtml(folder)}" title="删除">&times;</button>
+                    </div>` : ''}
                 </div>
             `;
 
             if (!isDefault) return;
 
             // 默认收藏夹按分类列出子项，只显示该收藏夹内实际存在的分类
-            getPanelCategoryGroups(folder).forEach(group => {
+            getPanelCategoryGroups(folder, favorites).forEach(group => {
                 const isCategoryActive = folder === selected && currentPanelCategory === group.name;
                 html += `
                     <div class="ld-fav-panel-category ${isCategoryActive ? 'active' : ''}" data-folder="${escapeHtml(folder)}" data-category="${escapeHtml(group.name)}">
@@ -3181,21 +3222,30 @@
                 input.focus();
                 input.select();
 
+                let finished = false;
                 const saveRename = () => {
+                    if (finished) return;
+                    finished = true;
                     const newName = input.value.trim();
                     if (newName && newName !== folder) {
                         const folders = getFolders();
-                        const index = folders.indexOf(folder);
-                        if (index !== -1) {
-                            folders[index] = newName;
-                            saveFolders(folders);
+                        if (folders.includes(newName)) {
+                            showToast('收藏夹名称已存在');
+                        } else {
+                            const index = folders.indexOf(folder);
+                            if (index !== -1) {
+                                folders[index] = newName;
+                                saveFolders(folders);
 
-                            const favs = getFavorites();
-                            Object.values(favs).forEach(fav => {
-                                if (fav.folder === folder) fav.folder = newName;
-                            });
-                            saveFavorites(favs);
-                            if (currentPanelFolder === folder) currentPanelFolder = newName;
+                                const favs = getFavorites();
+                                Object.values(favs).forEach(fav => {
+                                    if (fav.folder === folder) fav.folder = newName;
+                                });
+                                saveFavorites(favs);
+                                if (currentPanelFolder === folder) currentPanelFolder = newName;
+                                insertPostFavButtons();
+                                insertTopicListFavBadges();
+                            }
                         }
                     }
                     renderPanelSidebar(currentPanelFolder);
@@ -3204,8 +3254,15 @@
 
                 input.addEventListener('blur', saveRename);
                 input.addEventListener('keydown', (e) => {
-                    if (e.key === 'Enter') saveRename();
-                    if (e.key === 'Escape') renderPanelSidebar(currentPanelFolder);
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        saveRename();
+                    }
+                    if (e.key === 'Escape') {
+                        e.preventDefault();
+                        finished = true;
+                        renderPanelSidebar(currentPanelFolder);
+                    }
                 });
             });
         });
@@ -3351,9 +3408,9 @@
                     <div class="ld-fav-settings-field">
                         <label class="ld-fav-settings-label">Personal Access Token</label>
                         <input type="password" class="ld-fav-settings-input" id="ld-fav-github-token"
-                               placeholder="ghp_xxxxxxxxxxxx" value="${githubToken}">
+                               placeholder="ghp_xxxxxxxxxxxx" value="${escapeHtml(githubToken)}">
                         <div class="ld-fav-settings-hint">
-                            需要 gist 权限。<a href="https://github.com/settings/tokens/new?scopes=gist" target="_blank">创建 Token</a>
+                            需要 gist 权限。<a href="https://github.com/settings/tokens/new?scopes=gist" target="_blank" rel="noopener noreferrer">创建 Token</a>
                         </div>
                     </div>
                     <div class="ld-fav-settings-field">
@@ -3361,7 +3418,7 @@
                             <summary>高级设置</summary>
                             <label class="ld-fav-settings-label">Gist ID (可选)</label>
                             <input type="text" class="ld-fav-settings-input" id="ld-fav-gist-id"
-                                   placeholder="留空将自动查找/创建" value="${gistId}">
+                                   placeholder="留空将自动查找/创建" value="${escapeHtml(gistId)}">
                             <div class="ld-fav-settings-hint">正常情况无需填写，系统会自动查找你的同步 Gist</div>
                         </details>
                     </div>
@@ -3493,6 +3550,8 @@
             folders: getFolders(),
             theme: getTheme(),
             displayMode: getDisplayMode(),
+            contentPreviewMode: getContentPreviewMode(),
+            panelPageSize: getPanelPageSize(),
             mode: getMode(),
             buttonPosition: getButtonPosition(),
             exportedAt: new Date().toISOString(),
@@ -3525,14 +3584,25 @@
             saveDisplayMode(data.displayMode);
             applyDisplayMode(data.displayMode);
         }
+        if (data.contentPreviewMode) saveContentPreviewMode(data.contentPreviewMode);
+        if (data.panelPageSize != null) {
+            const parsedSize = Number(data.panelPageSize);
+            if (PANEL_PAGE_SIZES.includes(parsedSize)) {
+                savePanelPageSize(parsedSize);
+                panelPageSize = parsedSize;
+            }
+        }
         if (data.mode) saveMode(data.mode);
         if (data.buttonPosition) saveButtonPosition(data.buttonPosition);
 
         currentPanelFolder = '全部';
+        currentPanelCategory = null;
+        currentPanelPage = 1;
         renderPanelSidebar('全部');
         renderPanelContent('全部');
         insertPostFavButtons();
         insertBookmarkFavButtons();
+        insertTopicListFavBadges();
     }
 
     function exportLocalBackup() {
@@ -3660,8 +3730,8 @@
                 }
                 return true;
             } else {
-                const error = await response.json();
-                if (!silent) showSyncStatus(`上传失败: ${error.message || '未知错误'}`, 'error');
+                const error = await response.json().catch(() => ({}));
+                if (!silent) showSyncStatus(`上传失败: ${error.message || `HTTP ${response.status}`}`, 'error');
                 return false;
             }
         } catch (e) {
@@ -3697,7 +3767,17 @@
                 const file = gist.files['linux-do-favorites.json'];
 
                 if (file) {
-                    const data = JSON.parse(file.content);
+                    let rawContent = file.content;
+                    if (file.truncated && file.raw_url) {
+                        const rawResponse = await fetch(file.raw_url, {
+                            headers: { 'Authorization': `token ${token}` }
+                        });
+                        if (!rawResponse.ok) {
+                            throw new Error(`读取完整 Gist 文件失败 (HTTP ${rawResponse.status})`);
+                        }
+                        rawContent = await rawResponse.text();
+                    }
+                    const data = JSON.parse(rawContent);
                     applyBackupData(data);
 
                     showSyncStatus('下载成功! 数据已同步', 'success');
@@ -3728,7 +3808,9 @@
     }
 
     function formatDate(timestamp) {
+        if (!timestamp) return '';
         const date = new Date(timestamp);
+        if (!Number.isFinite(date.getTime())) return '';
         const year = date.getFullYear();
         const month = String(date.getMonth() + 1).padStart(2, '0');
         const day = String(date.getDate()).padStart(2, '0');
@@ -3892,7 +3974,12 @@
                     if (response.status === 404 || response.status === 410) {
                         return { id: item.id, status: 'deleted', checkedAt: Date.now() };
                     }
-                    if (!response.ok) return null;
+                    if (!response.ok) {
+                        if (response.status === 429 || response.status >= 500) {
+                            replyPreviewHydrationAttempted.delete(item.id);
+                        }
+                        return null;
+                    }
                     const post = await response.json();
                     cooked = post.cooked || '';
                 } else {
@@ -3904,14 +3991,24 @@
                     if (response.status === 404 || response.status === 410) {
                         return { id: item.id, status: 'deleted', checkedAt: Date.now() };
                     }
-                    if (!response.ok) return null;
+                    if (!response.ok) {
+                        if (response.status === 429 || response.status >= 500) {
+                            replyPreviewHydrationAttempted.delete(item.id);
+                        }
+                        return null;
+                    }
                     const topic = await response.json();
-                    cooked = topic.post_stream?.posts?.[0]?.cooked || '';
+                    const posts = topic.post_stream?.posts || [];
+                    const targetPost = item.postNumber != null
+                        ? posts.find(p => String(p.post_number) === String(item.postNumber)) || posts[0]
+                        : posts[0];
+                    cooked = targetPost?.cooked || '';
                 }
                 const doc = new DOMParser().parseFromString(cooked, 'text/html');
                 const preview = doc.body.textContent.replace(/\s+/g, ' ').trim().substring(0, 160);
                 return { id: item.id, preview, status: 'active', checkedAt: Date.now() };
             } catch (error) {
+                replyPreviewHydrationAttempted.delete(item.id);
                 return null;
             } finally {
                 replyPreviewHydrationInFlight.delete(item.id);
@@ -4032,7 +4129,7 @@
             items = items.filter(f => f.folder === folder);
         }
 
-        normalizePanelCategory(folder);
+        normalizePanelCategory(folder, favorites);
         if (currentPanelCategory) {
             items = items.filter(item => getItemCategoryName(item) === currentPanelCategory);
         }
@@ -4040,7 +4137,7 @@
         if (currentQuery) {
             const query = currentQuery.toLowerCase();
             items = items.filter(item =>
-                item.title.toLowerCase().includes(query) ||
+                (item.title && item.title.toLowerCase().includes(query)) ||
                 (item.replyPreview && item.replyPreview.toLowerCase().includes(query)) ||
                 (item.category && item.category.toLowerCase().includes(query)) ||
                 (item.tags && item.tags.some(tag => tag.toLowerCase().includes(query)))
@@ -4054,14 +4151,14 @@
         if (!searchInput) {
             let html = `
                 <div class="ld-fav-panel-search">
-                    <input type="text" id="ld-fav-search-input" placeholder="搜索收藏..." value="${currentQuery || ''}">
+                    <input type="text" id="ld-fav-search-input" placeholder="搜索收藏..." value="${escapeHtml(currentQuery || '')}">
                 </div>
                 <div id="ld-fav-panel-bulk-toolbar" class="ld-fav-panel-bulk-toolbar"></div>
                 <div id="ld-fav-panel-list"></div>
                 <div id="ld-fav-panel-pagination"></div>
             `;
             content.innerHTML = html;
-            bindSearchEvent(folder);
+            bindSearchEvent();
             document.getElementById('ld-fav-search-input').focus();
         }
 
@@ -4292,7 +4389,7 @@
         }
     }
 
-    function bindSearchEvent(folder) {
+    function bindSearchEvent() {
         const searchInput = document.getElementById('ld-fav-search-input');
         if (!searchInput) return;
 
@@ -4302,7 +4399,7 @@
             searchTimer = setTimeout(() => {
                 clearPanelSelection();
                 currentPanelPage = 1;
-                renderPanelContent(folder);
+                renderPanelContent(currentPanelFolder || '全部');
             }, 150);
         });
     }
@@ -4417,7 +4514,7 @@
     }
 
     function insertPostFavButtons() {
-        const posts = document.querySelectorAll('.topic-post, article[data-post-id]');
+        const posts = document.querySelectorAll('article[data-post-id], .topic-post[data-post-id]');
         const pos = getButtonPosition();
         const favorites = getFavorites();
         const topicId = getTopicId();
@@ -4464,7 +4561,9 @@
                 if (existingFav) {
                     delete favorites[existingFav.id];
                     saveFavorites(favorites);
-                    updatePostBtnState(btn, postId, post);
+                    updatePostBtnState(btn, postId, post, favorites);
+                    insertTopicHeaderFavBadge(favorites);
+                    insertTopicListFavBadges();
                     hideAddDialog(true);
                 } else {
                     const postInfo = getPostInfo(post);
@@ -5203,8 +5302,9 @@
             return;
         }
 
-        const favorites = cachedFavorites || getFavorites();
-        const matchedFavs = Object.values(favorites).filter(f => getStoredFavoriteTopicId(f) === topicId);
+        const matchedFavs = cachedFavorites
+            ? Object.values(cachedFavorites).filter(f => getStoredFavoriteTopicId(f) === topicId)
+            : (getTopicListFavoritesMap().get(topicId)?.items || []);
         if (!matchedFavs.length) {
             if (existingTag) existingTag.remove();
             return;
@@ -5234,6 +5334,9 @@
         applyTheme(getTheme());
         applyDisplayMode(getDisplayMode());
         loadCategoryOrder();
+        if (typeof GM_registerMenuCommand === 'function') {
+            GM_registerMenuCommand('打开收藏夹', showFavoritesPanel);
+        }
         setTimeout(runAutoSyncIfNeeded, 2000);
 
         document.getElementById('ld-fav-close').addEventListener('click', hideModal);
