@@ -11,7 +11,7 @@ Set-Location $RepoDir
 
 if ($BumpPatch) {
     $text = [IO.File]::ReadAllText($ScriptPath, [Text.UTF8Encoding]::new($false))
-    $m = [regex]::Match($text, '(?m)^// @version\s+(\d+)\.(\d+)\.(\d+)\s*$')
+    $m = [regex]::Match($text, '(?m)^// @version[ \t]+(\d+)\.(\d+)\.(\d+)[ \t]*(?=\r?$)')
     if (-not $m.Success) {
         throw "无法在脚本头部找到语义化版本号 (@version x.y.z)"
     }

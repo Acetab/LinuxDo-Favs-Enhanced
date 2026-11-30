@@ -121,7 +121,10 @@
         const palette = luminance < 128 ? 'dark' : 'light';
 
         properties.forEach(property => {
-            document.documentElement.style.setProperty(`--ld-site-${palette}-${property}`, colors[property]);
+            const varName = `--ld-site-${palette}-${property}`;
+            if (document.documentElement.style.getPropertyValue(varName) !== colors[property]) {
+                document.documentElement.style.setProperty(varName, colors[property]);
+            }
         });
     }
 
@@ -4294,8 +4297,15 @@
 
             content.addEventListener('keydown', (e) => {
                 if (e.key !== 'Escape') return;
+                if (panelBulkMoveMenuOpen) {
+                    e.preventDefault();
+                    panelBulkMoveMenuOpen = false;
+                    updatePanelSelectionUi();
+                    return;
+                }
                 const picker = content.querySelector('.ld-fav-panel-page-size-picker.open');
                 if (!picker) return;
+                e.preventDefault();
                 picker.classList.remove('open');
                 const trigger = picker.querySelector('.ld-fav-panel-page-size-trigger');
                 trigger.setAttribute('aria-expanded', 'false');
@@ -5366,7 +5376,7 @@
         const themeObserver = new MutationObserver(syncSitePalette);
         themeObserver.observe(document.documentElement, {
             attributes: true,
-            attributeFilter: ['class', 'style', 'data-color-scheme']
+            attributeFilter: ['class', 'data-color-scheme']
         });
 
         let lastUrl = window.location.href;
