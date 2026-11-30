@@ -1,5 +1,6 @@
 ﻿param(
     [string]$Message = "",
+    [string]$Branch = "main",
     [switch]$BumpPatch
 )
 
@@ -8,6 +9,11 @@ $RepoDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ScriptPath = Join-Path $RepoDir "linux-do-favorites.user.js"
 
 Set-Location $RepoDir
+
+$currentBranch = (git rev-parse --abbrev-ref HEAD).Trim()
+if ($currentBranch -ne $Branch) {
+    throw "当前分支为 '$currentBranch'，与目标发布分支 '$Branch' 不一致。请先切换到 '$Branch' 或传入 -Branch $currentBranch。"
+}
 
 if ($BumpPatch) {
     $text = [IO.File]::ReadAllText($ScriptPath, [Text.UTF8Encoding]::new($false))
@@ -28,28 +34,41 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $status = git status --porcelain
-if (-not $status) {
-    Write-Host "工作区没有改动，无需提交。" -ForegroundColor Yellow
-    exit 0
+if ($status) {
+    if (-not $Message) {
+        $verMatch = Select-String -Path $ScriptPath -Pattern '^// @version\s+(\S+)' | Select-Object -First 1
+        $ver = if ($verMatch) { $verMatch.Matches[0].Groups[1].Value } else { "update" }
+        $Message = "Release $ver"
+    }
+    Write-Host "2/3 提交改动到 '$Branch': $Message" -ForegroundColor Cyan
+    git add -A
+    git commit -m $Message
+    if ($LASTEXITCODE -ne 0) {
+        throw "git commit 失败。"
+    }
+} else {
+    Write-Host "2/3 工作区无未提交改动，检查是否有待推送提交..." -ForegroundColor Yellow
 }
 
-if (-not $Message) {
-    $verMatch = Select-String -Path $ScriptPath -Pattern '^// @version\s+(\S+)' | Select-Object -First 1
-    $ver = if ($verMatch) { $verMatch.Matches[0].Groups[1].Value } else { "update" }
-    $Message = "Release $ver"
-}
-
-Write-Host "2/3 提交改动: $Message" -ForegroundColor Cyan
-git add -A
-git commit -m $Message
+$remoteRef = "origin/$Branch"
+$hasRemoteRef = $true
+git rev-parse --verify --quiet $remoteRef *> $null
 if ($LASTEXITCODE -ne 0) {
-    throw "git commit 失败。"
+    $hasRemoteRef = $false
 }
 
-Write-Host "3/3 推送到 origin/main..." -ForegroundColor Cyan
-git push origin main
-if ($LASTEXITCODE -ne 0) {
-    throw "git push 失败。"
+$aheadCount = 1
+if ($hasRemoteRef) {
+    $aheadCount = [int]((git rev-list --count "$remoteRef..HEAD").Trim())
 }
 
-Write-Host "发布完成!" -ForegroundColor Green
+if ($aheadCount -gt 0) {
+    Write-Host "3/3 推送 $aheadCount 个提交到 origin/$Branch..." -ForegroundColor Cyan
+    git push origin $Branch
+    if ($LASTEXITCODE -ne 0) {
+        throw "git push 失败。"
+    }
+    Write-Host "发布完成!" -ForegroundColor Green
+} else {
+    Write-Host "3/3 本地分支 '$Branch' 与 origin/$Branch 已同步，无需推送。" -ForegroundColor Yellow
+}

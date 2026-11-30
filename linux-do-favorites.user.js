@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LinuxDo 收藏夹
 // @namespace    https://linux.do/
-// @version      1.0.27
+// @version      1.0.28
 // @description  自定义收藏夹功能
 // @note         基于 eamooooon 的 LinuxDo-Favs 1.0.9，接续 1.0.23-enhanced 修改版。
 // @author       eamooooon
@@ -2349,9 +2349,11 @@
                 const folder = item.dataset.folder;
                 const { _triggerBtn, ...cleanInfo } = favoriteInfo;
                 const favorites = getFavorites();
+                const now = Date.now();
                 favorites[cleanInfo.id] = {
                     ...cleanInfo,
-                    folder: folder
+                    folder: folder,
+                    updatedAt: now
                 };
                 saveFavorites(favorites);
                 if (_triggerBtn?.classList.contains('ld-fav-bookmark-btn')) {
@@ -2410,7 +2412,8 @@
             const favorites = getFavorites();
             favorites[cleanFav.id] = {
                 ...cleanFav,
-                folder: folder
+                folder: folder,
+                updatedAt: Date.now()
             };
             saveFavorites(favorites);
             insertPostFavButtons();
@@ -2440,6 +2443,41 @@
         }));
     }
 
+    function scrollDialogOptionIntoView(dialog, option) {
+        if (!dialog || !option) return;
+        const viewportHeight = Math.max(dialog.clientHeight, Math.min(300, window.innerHeight - 24));
+        const optionTop = option.offsetTop;
+        const optionBottom = optionTop + option.offsetHeight;
+        const padding = 8;
+        if (optionTop < dialog.scrollTop + padding) {
+            dialog.scrollTop = Math.max(0, optionTop - padding);
+        } else if (optionBottom > dialog.scrollTop + viewportHeight - padding) {
+            dialog.scrollTop = Math.max(0, optionBottom - viewportHeight + padding);
+        }
+    }
+
+    function ensureSelectedFolderVisible(dialog) {
+        if (!dialog?.classList.contains('show')) return;
+        const selectedOption = dialog.querySelector('#ld-fav-folder-list .selected');
+        if (!selectedOption) return;
+        dialog._selectedScrollCleanup?.();
+        scrollDialogOptionIntoView(dialog, selectedOption);
+        requestAnimationFrame(() => {
+            if (dialog.classList.contains('show')) scrollDialogOptionIntoView(dialog, selectedOption);
+        });
+        const onTransitionEnd = (event) => {
+            if (event.target !== dialog || event.propertyName !== 'max-height') return;
+            cleanup();
+            if (dialog.classList.contains('show')) scrollDialogOptionIntoView(dialog, selectedOption);
+        };
+        const cleanup = () => {
+            dialog.removeEventListener('transitionend', onTransitionEnd);
+            if (dialog._selectedScrollCleanup === cleanup) dialog._selectedScrollCleanup = null;
+        };
+        dialog._selectedScrollCleanup = cleanup;
+        dialog.addEventListener('transitionend', onTransitionEnd);
+    }
+
     function showChangeFolderDialog(favItem, referenceElement) {
         clearAddDialogCloseTimer();
         if (pendingFavorite?._triggerBtn !== referenceElement) hideAddDialog();
@@ -2458,6 +2496,7 @@
                 const favorites = getFavorites();
                 if (favorites[favItem.id]) {
                     favorites[favItem.id].folder = folder;
+                    favorites[favItem.id].updatedAt = Date.now();
                     saveFavorites(favorites);
                     const restoreFocus = folderList.contains(document.activeElement);
                     hideAddDialog(true);
@@ -2486,6 +2525,7 @@
         dialog.classList.add('show');
         updateAddDialogPosition();
         scheduleAddDialogPosition();
+        ensureSelectedFolderVisible(dialog);
     }
 
     function showNewFolderDialog(referenceElement) {
@@ -2562,7 +2602,7 @@
             const favorites = getFavorites();
             const favorite = isHoverDialog ? favorites[cleanFav.id] : cleanFav;
             if (favorite) {
-                favorites[cleanFav.id] = { ...favorite, folder: name };
+                favorites[cleanFav.id] = { ...favorite, folder: name, updatedAt: Date.now() };
                 saveFavorites(favorites);
             }
             if (triggerBtn?.classList.contains('ld-fav-bookmark-btn')) updateBookmarkBtnState(triggerBtn, tid);
@@ -2985,6 +3025,7 @@
                     const favorites = getFavorites();
                     if (favorites[favId]) {
                         favorites[favId].folder = item.dataset.folder;
+                        favorites[favId].updatedAt = Date.now();
                         saveFavorites(favorites);
                         const activeFolder = currentPanelFolder || '全部';
                         renderPanelSidebar(activeFolder);
@@ -3040,8 +3081,12 @@
                                 saveFolders(folders);
 
                                 const favs = getFavorites();
+                                const now = Date.now();
                                 Object.values(favs).forEach(fav => {
-                                    if (fav.folder === folder) fav.folder = newName;
+                                    if (fav.folder === folder) {
+                                        fav.folder = newName;
+                                        fav.updatedAt = now;
+                                    }
                                 });
                                 saveFavorites(favs);
                                 if (currentPanelFolder === folder) currentPanelFolder = newName;
@@ -3399,10 +3444,11 @@
                     if (!existing) {
                         merged[id] = { ...incoming };
                     } else {
-                        const incomingTime = Number(incoming.addedAt) || 0;
-                        const existingTime = Number(existing.addedAt) || 0;
-                        const primary = incomingTime >= existingTime ? incoming : existing;
-                        const secondary = incomingTime >= existingTime ? existing : incoming;
+                        const incomingTime = Number(incoming.updatedAt ?? incoming.addedAt) || 0;
+                        const existingTime = Number(existing.updatedAt ?? existing.addedAt) || 0;
+                        const preferIncoming = incomingTime > existingTime;
+                        const primary = preferIncoming ? incoming : existing;
+                        const secondary = preferIncoming ? existing : incoming;
                         merged[id] = {
                             ...secondary,
                             ...primary,
@@ -3772,6 +3818,8 @@
 
     const replyPreviewHydrationInFlight = new Set();
     const replyPreviewHydrationAttempted = new Set();
+    const replyPreviewHydrationQueue = [];
+    let replyPreviewHydrationActiveWorkers = 0;
     let suppressReplyPreviewHydration = false;
 
     function updateHydratedPanelItems(ids, favorites) {
@@ -3833,7 +3881,94 @@
         });
     }
 
-    async function hydrateFavoriteReplyPreviews(items) {
+    async function fetchFavoriteReplyPreviewUpdate(item) {
+        try {
+            let response;
+            let cooked = '';
+            if (item.postId) {
+                const postUrl = new URL(`/posts/${encodeURIComponent(item.postId)}.json`, window.location.origin);
+                response = await fetch(postUrl, { credentials: 'include' });
+                if (response.status === 404 || response.status === 410) {
+                    return { id: item.id, status: 'deleted', checkedAt: Date.now() };
+                }
+                if (!response.ok) {
+                    if (response.status === 429 || response.status >= 500) {
+                        replyPreviewHydrationAttempted.delete(item.id);
+                    }
+                    return null;
+                }
+                const post = await response.json();
+                cooked = post.cooked || '';
+            } else {
+                const topicUrl = new URL(item.url, window.location.origin);
+                topicUrl.hash = '';
+                topicUrl.search = '';
+                topicUrl.pathname = `${topicUrl.pathname.replace(/\/$/, '')}.json`;
+                response = await fetch(topicUrl, { credentials: 'include' });
+                if (response.status === 404 || response.status === 410) {
+                    return { id: item.id, status: 'deleted', checkedAt: Date.now() };
+                }
+                if (!response.ok) {
+                    if (response.status === 429 || response.status >= 500) {
+                        replyPreviewHydrationAttempted.delete(item.id);
+                    }
+                    return null;
+                }
+                const topic = await response.json();
+                const posts = topic.post_stream?.posts || [];
+                const targetPost = item.postNumber != null
+                    ? posts.find(p => String(p.post_number) === String(item.postNumber)) || posts[0]
+                    : posts[0];
+                cooked = targetPost?.cooked || '';
+            }
+            const doc = new DOMParser().parseFromString(cooked, 'text/html');
+            const preview = doc.body.textContent.replace(/\s+/g, ' ').trim().substring(0, 160);
+            return { id: item.id, preview, status: 'active', checkedAt: Date.now() };
+        } catch (error) {
+            replyPreviewHydrationAttempted.delete(item.id);
+            return null;
+        } finally {
+            replyPreviewHydrationInFlight.delete(item.id);
+        }
+    }
+
+    function applyHydratedFavoriteUpdate(update) {
+        if (!update) return;
+        const favorites = getFavorites();
+        const favorite = favorites[update.id];
+        if (!favorite) return;
+        if (update.preview && !favorite.replyPreview) favorite.replyPreview = update.preview;
+        favorite.contentStatus = update.status;
+        favorite.contentStatusCheckedAt = update.checkedAt;
+        saveFavorites(favorites);
+        if (document.getElementById('ld-fav-panel')?.classList.contains('show')) {
+            updateHydratedPanelItems([update.id], favorites);
+        }
+    }
+
+    function drainReplyPreviewHydrationQueue() {
+        while (replyPreviewHydrationActiveWorkers < CONTENT_STATUS_CHECK_CONCURRENCY && replyPreviewHydrationQueue.length > 0) {
+            replyPreviewHydrationActiveWorkers++;
+            (async () => {
+                try {
+                    while (replyPreviewHydrationQueue.length > 0) {
+                        const item = replyPreviewHydrationQueue.shift();
+                        if (!item) continue;
+                        const result = await fetchFavoriteReplyPreviewUpdate(item);
+                        if (result) applyHydratedFavoriteUpdate(result);
+                        if (replyPreviewHydrationQueue.length > 0) {
+                            await new Promise(resolve => setTimeout(resolve, CONTENT_STATUS_CHECK_DELAY_MS));
+                        }
+                    }
+                } finally {
+                    replyPreviewHydrationActiveWorkers--;
+                    if (replyPreviewHydrationQueue.length > 0) drainReplyPreviewHydrationQueue();
+                }
+            })();
+        }
+    }
+
+    function hydrateFavoriteReplyPreviews(items) {
         const previewMode = getContentPreviewMode();
         const now = Date.now();
         const candidates = items.filter(item => {
@@ -3854,90 +3989,9 @@
         candidates.forEach(item => {
             replyPreviewHydrationInFlight.add(item.id);
             replyPreviewHydrationAttempted.add(item.id);
+            replyPreviewHydrationQueue.push(item);
         });
-
-        const updates = [];
-        let cursor = 0;
-        const workerCount = Math.min(CONTENT_STATUS_CHECK_CONCURRENCY, candidates.length);
-        const runWorker = async () => {
-            while (cursor < candidates.length) {
-                const item = candidates[cursor++];
-                let result = null;
-                try {
-                    let response;
-                    let cooked = '';
-                    if (item.postId) {
-                        const postUrl = new URL(`/posts/${encodeURIComponent(item.postId)}.json`, window.location.origin);
-                        response = await fetch(postUrl, { credentials: 'include' });
-                        if (response.status === 404 || response.status === 410) {
-                            result = { id: item.id, status: 'deleted', checkedAt: Date.now() };
-                        } else if (!response.ok) {
-                            if (response.status === 429 || response.status >= 500) {
-                                replyPreviewHydrationAttempted.delete(item.id);
-                            }
-                        } else {
-                            const post = await response.json();
-                            cooked = post.cooked || '';
-                            const doc = new DOMParser().parseFromString(cooked, 'text/html');
-                            const preview = doc.body.textContent.replace(/\s+/g, ' ').trim().substring(0, 160);
-                            result = { id: item.id, preview, status: 'active', checkedAt: Date.now() };
-                        }
-                    } else {
-                        const topicUrl = new URL(item.url, window.location.origin);
-                        topicUrl.hash = '';
-                        topicUrl.search = '';
-                        topicUrl.pathname = `${topicUrl.pathname.replace(/\/$/, '')}.json`;
-                        response = await fetch(topicUrl, { credentials: 'include' });
-                        if (response.status === 404 || response.status === 410) {
-                            result = { id: item.id, status: 'deleted', checkedAt: Date.now() };
-                        } else if (!response.ok) {
-                            if (response.status === 429 || response.status >= 500) {
-                                replyPreviewHydrationAttempted.delete(item.id);
-                            }
-                        } else {
-                            const topic = await response.json();
-                            const posts = topic.post_stream?.posts || [];
-                            const targetPost = item.postNumber != null
-                                ? posts.find(p => String(p.post_number) === String(item.postNumber)) || posts[0]
-                                : posts[0];
-                            cooked = targetPost?.cooked || '';
-                            const doc = new DOMParser().parseFromString(cooked, 'text/html');
-                            const preview = doc.body.textContent.replace(/\s+/g, ' ').trim().substring(0, 160);
-                            result = { id: item.id, preview, status: 'active', checkedAt: Date.now() };
-                        }
-                    }
-                } catch (error) {
-                    replyPreviewHydrationAttempted.delete(item.id);
-                } finally {
-                    replyPreviewHydrationInFlight.delete(item.id);
-                }
-                if (result) updates.push(result);
-                if (cursor < candidates.length) {
-                    await new Promise(resolve => setTimeout(resolve, CONTENT_STATUS_CHECK_DELAY_MS));
-                }
-            }
-        };
-        await Promise.all(Array.from({ length: workerCount }, runWorker));
-
-        const resolved = updates.filter(Boolean);
-        if (resolved.length === 0) return;
-
-        const favorites = getFavorites();
-        let changed = false;
-        resolved.forEach(({ id, preview, status, checkedAt }) => {
-            const favorite = favorites[id];
-            if (!favorite) return;
-            if (preview && !favorite.replyPreview) favorite.replyPreview = preview;
-            favorite.contentStatus = status;
-            favorite.contentStatusCheckedAt = checkedAt;
-            changed = true;
-        });
-        if (!changed) return;
-
-        saveFavorites(favorites);
-        if (document.getElementById('ld-fav-panel')?.classList.contains('show')) {
-            updateHydratedPanelItems(resolved.map(item => item.id), favorites);
-        }
+        drainReplyPreviewHydrationQueue();
     }
 
     function clearPanelSelection() {
@@ -3977,10 +4031,12 @@
 
     function moveSelectedPanelFavorites(folder) {
         const favorites = getFavorites();
+        const now = Date.now();
         let moved = 0;
         panelSelectedFavoriteIds.forEach(id => {
             if (!favorites[id]) return;
             favorites[id].folder = folder;
+            favorites[id].updatedAt = now;
             moved++;
         });
         if (moved === 0) return;
@@ -5058,8 +5114,10 @@
             if (!favorite) return;
             showChangeFolderDialog(favorite, button);
             button.setAttribute('aria-expanded', 'true');
+            const dialog = document.getElementById('ld-fav-add-dialog');
             const selectedOption = document.querySelector('#ld-fav-folder-list .selected');
             selectedOption?.focus({ preventScroll: true });
+            ensureSelectedFolderVisible(dialog);
         });
         return button;
     }
