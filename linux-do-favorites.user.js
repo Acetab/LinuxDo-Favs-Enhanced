@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LinuxDo 收藏夹
 // @namespace    https://linux.do/
-// @version      1.0.31
+// @version      1.0.32
 // @description  自定义收藏夹功能
 // @note         基于 eamooooon 的 LinuxDo-Favs 1.0.9，接续 1.0.23-enhanced 修改版。
 // @author       eamooooon
@@ -583,28 +583,32 @@
         button.ld-fav-post-folder-tag,
         button.ld-fav-topic-badge,
         button.ld-fav-topic-header-tag {
-            display: inline-flex;
-            align-items: center;
-            gap: 5px;
-            box-sizing: border-box;
-            min-width: 0;
-            max-width: min(10rem, 35vw);
-            margin-inline-start: 6px;
-            padding: 2px 9px;
-            border: 1px solid color-mix(in srgb, var(--ld-theme-color, #e5573c) 45%, transparent);
-            border-radius: 999px;
-            background: var(--ld-theme-bg-light, rgba(229, 87, 60, 0.1));
-            color: var(--ld-theme-color, #e5573c);
-            font-family: inherit;
-            font-size: 0.75rem;
-            font-weight: 600;
-            line-height: 1.4;
-            vertical-align: middle;
-            cursor: pointer;
-            transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+            display: inline-flex !important;
+            align-items: center !important;
+            align-self: center !important;
+            gap: 4px !important;
+            box-sizing: border-box !important;
+            min-width: 0 !important;
+            min-height: 0 !important;
+            height: auto !important;
+            max-width: min(10rem, 35vw) !important;
+            margin: 0 0 0 6px !important;
+            padding: 2px 7px !important;
+            border: 1px solid var(--primary-low, rgba(128, 128, 128, 0.25)) !important;
+            border-radius: 5px !important;
+            background: var(--primary-very-low, rgba(128, 128, 128, 0.1)) !important;
+            color: var(--primary-high, #333) !important;
+            font-family: inherit !important;
+            font-size: 12px !important;
+            font-weight: 500 !important;
+            line-height: 1.35 !important;
+            vertical-align: middle !important;
+            cursor: pointer !important;
+            transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease !important;
         }
         button.ld-fav-post-folder-tag {
-            margin-inline-start: 0;
+            margin-left: 0 !important;
+            margin-right: 4px !important;
         }
         .ld-fav-folder-trigger-label {
             min-width: 0;
@@ -617,12 +621,13 @@
             height: 5px;
             border: solid currentColor;
             border-width: 0 1.5px 1.5px 0;
+            opacity: 0.7;
             transform: translateY(-1px) rotate(45deg);
         }
         button:is(.ld-fav-post-folder-tag, .ld-fav-topic-badge, .ld-fav-topic-header-tag):is(:hover, [aria-expanded="true"]) {
-            background: var(--ld-theme-color, #e5573c);
-            border-color: var(--ld-theme-color, #e5573c);
-            color: #fff;
+            background: var(--primary-low, rgba(128, 128, 128, 0.2)) !important;
+            border-color: var(--primary-low-mid, rgba(128, 128, 128, 0.45)) !important;
+            color: var(--primary, #111) !important;
         }
         button:is(.ld-fav-post-folder-tag, .ld-fav-topic-badge, .ld-fav-topic-header-tag):focus-visible,
         #ld-fav-add-dialog button:focus-visible {
