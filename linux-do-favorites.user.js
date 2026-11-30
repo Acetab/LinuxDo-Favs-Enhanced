@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         LinuxDo 收藏夹
 // @namespace    https://linux.do/
-// @version      1.0.29
+// @version      1.0.30
 // @description  自定义收藏夹功能
 // @note         基于 eamooooon 的 LinuxDo-Favs 1.0.9，接续 1.0.23-enhanced 修改版。
 // @author       eamooooon
@@ -50,6 +50,7 @@
     const FAVORITE_HOVER_DELAY = 800;
 
     const defaultFolders = ['默认收藏'];
+    const DELETED_VIEW_KEY = '__ld_fav_deleted__';
 
     const themes = {
         'red': { name: '红色', color: '#dc2626' },
@@ -2903,8 +2904,10 @@
         const favorites = getFavoritesSnapshot();
         const favoriteValues = Object.values(favorites);
         const folderCounts = new Map();
+        let deletedCount = 0;
         favoriteValues.forEach(f => {
             folderCounts.set(f.folder, (folderCounts.get(f.folder) || 0) + 1);
+            if (f.contentStatus === 'deleted') deletedCount++;
         });
 
         const allCount = favoriteValues.length;
@@ -2915,6 +2918,10 @@
             <div class="ld-fav-panel-folder ${selected === '全部' ? 'active' : ''}" data-folder="全部" draggable="false">
                 <span class="ld-fav-panel-folder-name">全部</span>
                 <span class="ld-fav-panel-folder-count">${allCount}</span>
+            </div>
+            <div class="ld-fav-panel-folder ld-fav-panel-deleted-filter ${selected === DELETED_VIEW_KEY ? 'active' : ''}" data-folder="${DELETED_VIEW_KEY}" draggable="false">
+                <span class="ld-fav-panel-folder-name">已删除内容</span>
+                <span class="ld-fav-panel-folder-count">${deletedCount}</span>
             </div>
         `;
 
@@ -3946,6 +3953,11 @@
         saveFavorites(favorites);
         if (document.getElementById('ld-fav-panel')?.classList.contains('show')) {
             updateHydratedPanelItems([update.id], favorites);
+            const deletedCountEl = document.querySelector('.ld-fav-panel-deleted-filter .ld-fav-panel-folder-count');
+            if (deletedCountEl) {
+                const deletedCount = Object.values(favorites).filter(f => f.contentStatus === 'deleted').length;
+                deletedCountEl.textContent = String(deletedCount);
+            }
         }
     }
 
@@ -4096,7 +4108,9 @@
         const favorites = getFavoritesSnapshot();
         let items = Object.values(favorites);
 
-        if (folder !== '全部') {
+        if (folder === DELETED_VIEW_KEY) {
+            items = items.filter(f => f.contentStatus === 'deleted');
+        } else if (folder !== '全部') {
             items = items.filter(f => f.folder === folder);
         }
 
@@ -4143,7 +4157,10 @@
 
         if (items.length === 0) {
             currentPanelPageItemIds = [];
-            listContainer.innerHTML = `<div class="ld-fav-panel-empty">${currentQuery ? '没有找到匹配的收藏' : '暂无收藏'}</div>`;
+            const emptyText = folder === DELETED_VIEW_KEY
+                ? (currentQuery ? '没有找到匹配的已删除收藏' : '暂无已检测到的已删除收藏')
+                : (currentQuery ? '没有找到匹配的收藏' : '暂无收藏');
+            listContainer.innerHTML = `<div class="ld-fav-panel-empty">${emptyText}</div>`;
             document.getElementById('ld-fav-panel-pagination').innerHTML = '';
             updatePanelSelectionUi();
             return;
