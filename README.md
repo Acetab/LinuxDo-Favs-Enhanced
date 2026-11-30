@@ -20,7 +20,3 @@
 - 复用书签收藏索引，批量补全楼层摘要，移除重复初始化。
 
 已通过语法检查、书签导入回归测试和 Edge 模拟页面测试。
-
-## 署名
-
-原作者 [eamooooon](https://github.com/eamooooon)，原项目 [LinuxDo-Favs](https://github.com/eamooooon/LinuxDo-Favs)。此增强版接续 `1.0.23-enhanced`，由 [Acetab](https://github.com/Acetab) 维护并经授权发布。
