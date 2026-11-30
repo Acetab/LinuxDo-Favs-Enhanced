@@ -5,8 +5,11 @@
 ## 安装和升级
 
 1. 在浏览器安装 Tampermonkey 或 ScriptCat。
-2. 首次安装时，打开 [linux-do-favorites.user.js](./linux-do-favorites.user.js)，点击 GitHub 文件页的 **Raw**，在脚本管理器中确认安装。
-3. 如果已经在用「LinuxDo 收藏夹」，可以把新版完整代码粘贴到现有脚本条目中并保存。此版本沿用脚本名称、命名空间和存储键，可继续读取已有收藏。保存后刷新 Linux.do。
+2. 点击下方任一安装源，即可在脚本管理器中一键安装或升级：
+   - **GitHub Raw（实时同步，推荐）**：[点击一键安装](https://raw.githubusercontent.com/Acetab/LinuxDo-Favs-Enhanced/main/linux-do-favorites.user.js)
+   - **jsDelivr 镜像（国内加速，可能有短暂缓存延迟）**：[点击一键安装](https://cdn.jsdelivr.net/gh/Acetab/LinuxDo-Favs-Enhanced@main/linux-do-favorites.user.js)
+   - 或手动打开 [linux-do-favorites.user.js](./linux-do-favorites.user.js)，点击页面右上角 **Raw** 确认安装。
+3. 此版本沿用原脚本名称、命名空间和存储键，可无缝覆盖旧版并保留已有收藏；已配置 `@updateURL` / `@downloadURL`，后续支持在脚本管理器内自动检查更新。保存后刷新 Linux.do。
 
 ## 1.0.29
 
